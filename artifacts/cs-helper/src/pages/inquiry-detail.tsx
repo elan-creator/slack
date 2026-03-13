@@ -38,9 +38,16 @@ import {
   ChevronDown,
   ChevronUp,
   Link2,
-  Megaphone,
+  Paperclip,
+  ZoomIn,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
+
+interface Attachment {
+  name: string;
+  type: string;
+  data: string;
+}
 
 interface DocRef {
   title: string;
@@ -100,6 +107,15 @@ export default function InquiryDetail() {
 
   // expand/collapse for escalation box
   const [escalationExpanded, setEscalationExpanded] = useState(false);
+
+  // lightbox
+  const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
+
+  // parsed attachments
+  const parsedAttachments = useMemo<Attachment[]>(() => {
+    if (!inquiry?.attachments) return [];
+    try { return JSON.parse(inquiry.attachments) as Attachment[]; } catch { return []; }
+  }, [inquiry?.attachments]);
 
   // ── 문제 분석 실행 ───────────────────────────────────────
   const handleAnalyze = async () => {
@@ -290,12 +306,64 @@ export default function InquiryDetail() {
             문의 내용
           </h3>
         </CardHeader>
-        <CardContent>
+        <CardContent className="space-y-4">
           <div className="whitespace-pre-wrap text-slate-700 leading-relaxed bg-slate-50 p-5 rounded-xl border border-border/50 text-sm">
             {inquiry.content}
           </div>
+          {parsedAttachments.length > 0 && (
+            <div>
+              <div className="flex items-center gap-1.5 mb-2 text-xs font-medium text-slate-500">
+                <Paperclip className="w-3.5 h-3.5" />
+                첨부 이미지 {parsedAttachments.length}장
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {parsedAttachments.map((att, i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    onClick={() => setLightboxSrc(att.data)}
+                    className="group relative w-24 h-24 rounded-xl overflow-hidden border border-border shadow-sm hover:shadow-md hover:border-primary/40 transition-all"
+                  >
+                    <img src={att.data} alt={att.name} className="w-full h-full object-cover" />
+                    <div className="absolute inset-0 bg-black/0 group-hover:bg-black/25 transition-colors flex items-center justify-center">
+                      <ZoomIn className="w-5 h-5 text-white opacity-0 group-hover:opacity-100 transition-opacity drop-shadow" />
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </CardContent>
       </Card>
+
+      {/* Lightbox */}
+      <AnimatePresence>
+        {lightboxSrc && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+            onClick={() => setLightboxSrc(null)}
+          >
+            <motion.img
+              initial={{ scale: 0.9 }}
+              animate={{ scale: 1 }}
+              exit={{ scale: 0.9 }}
+              src={lightboxSrc}
+              alt="첨부 이미지"
+              className="max-w-full max-h-full rounded-xl shadow-2xl object-contain"
+              onClick={(e) => e.stopPropagation()}
+            />
+            <button
+              onClick={() => setLightboxSrc(null)}
+              className="absolute top-4 right-4 w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* ══════════════════════════════════════════════════════════
           PRIMARY FEATURE: 문제 분석 & 참조 자료

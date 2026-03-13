@@ -13,6 +13,7 @@ export const inquiriesTable = pgTable("inquiries", {
   slackReferences: text("slack_references"),
   problemAnalysis: text("problem_analysis"),
   analysisRefs: text("analysis_refs"),
+  attachments: text("attachments"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });

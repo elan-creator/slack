@@ -50,7 +50,7 @@ router.get("/cs/inquiries", async (req, res) => {
 // POST /cs/inquiries
 router.post("/cs/inquiries", async (req, res) => {
   try {
-    const { customerName, customerEmail, title, content } = req.body;
+    const { customerName, customerEmail, title, content, attachments } = req.body;
 
     if (!customerName || !title || !content) {
       return res
@@ -66,6 +66,7 @@ router.post("/cs/inquiries", async (req, res) => {
         title,
         content,
         status: "pending",
+        attachments: attachments ? JSON.stringify(attachments) : null,
       })
       .returning();
 
