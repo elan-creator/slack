@@ -6,4 +6,16 @@
  * OpenAPI spec version: 0.1.0
  */
 
+export * from "./createInquiryBody";
+export * from "./errorResponse";
 export * from "./healthStatus";
+export * from "./inquiry";
+export * from "./inquiryListResponse";
+export * from "./inquiryStatus";
+export * from "./listInquiriesParams";
+export * from "./slackChannel";
+export * from "./slackMessage";
+export * from "./slackSearchBody";
+export * from "./slackSearchResponse";
+export * from "./updateInquiryBody";
+export * from "./updateInquiryBodyStatus";

@@ -14,7 +14,9 @@
     "drizzle-orm": "catalog:",
     "express": "^5",
     "cookie-parser": "^1.4.7",
-    "cors": "^2"
+    "cors": "^2",
+    "@slack/web-api": "^7.10.0",
+    "openai": "^4.98.0"
   },
   "devDependencies": {
     "@types/node": "catalog:",

@@ -1,0 +1,31 @@
+kind = "web"
+previewPath = "/"
+title = "모인게이지 CS 도우미"
+version = "1.0.0"
+id = "artifacts/cs-helper"
+router = "path"
+
+[[integratedSkills]]
+name = "react-vite"
+version = "1.0.0"
+
+[[services]]
+localPort = 23534
+name = "web"
+paths = ["/"]
+
+[services.development]
+run = "pnpm --filter @workspace/cs-helper run dev"
+
+[services.env]
+PORT = "23534"
+BASE_PATH = "/"
+
+[services.production]
+build = ["pnpm", "--filter", "@workspace/cs-helper", "run", "build"]
+publicDir = "artifacts/cs-helper/dist/public"
+serve = "static"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"

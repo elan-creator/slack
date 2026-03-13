@@ -1,6 +1,5 @@
 openapi: 3.1.0
 info:
-  # Do not change the title, if the title changes, the import paths will be broken
   title: Api
   version: 0.1.0
   description: API specification
@@ -10,6 +9,10 @@ servers:
 tags:
   - name: health
     description: Health operations
+  - name: cs
+    description: CS 대응 관련 작업
+  - name: slack
+    description: Slack 메시지 탐색
 paths:
   /healthz:
     get:
@@ -24,6 +27,149 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+
+  /cs/inquiries:
+    get:
+      operationId: listInquiries
+      tags: [cs]
+      summary: CS 문의 목록 조회
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+        - name: limit
+          in: query
+          schema:
+            type: integer
+        - name: status
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: CS 문의 목록
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InquiryListResponse"
+    post:
+      operationId: createInquiry
+      tags: [cs]
+      summary: 새 CS 문의 등록
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateInquiryBody"
+      responses:
+        "201":
+          description: 생성된 문의
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Inquiry"
+
+  /cs/inquiries/{id}:
+    get:
+      operationId: getInquiry
+      tags: [cs]
+      summary: CS 문의 상세 조회
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: CS 문의 상세
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Inquiry"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    patch:
+      operationId: updateInquiry
+      tags: [cs]
+      summary: CS 문의 업데이트
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateInquiryBody"
+      responses:
+        "200":
+          description: 업데이트된 문의
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Inquiry"
+
+  /cs/inquiries/{id}/generate-answer:
+    post:
+      operationId: generateAnswer
+      tags: [cs]
+      summary: AI 답변 생성 (SSE 스트리밍)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: SSE 스트림으로 답변 생성
+          content:
+            text/event-stream: {}
+
+  /slack/search:
+    post:
+      operationId: searchSlack
+      tags: [slack]
+      summary: Slack 메시지 검색
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SlackSearchBody"
+      responses:
+        "200":
+          description: 검색 결과
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SlackSearchResponse"
+
+  /slack/channels:
+    get:
+      operationId: listSlackChannels
+      tags: [slack]
+      summary: 접근 가능한 Slack 채널 목록
+      responses:
+        "200":
+          description: 채널 목록
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/SlackChannel"
+
 components:
   schemas:
     HealthStatus:
@@ -34,3 +180,153 @@ components:
       required:
         - status
 
+    Inquiry:
+      type: object
+      properties:
+        id:
+          type: integer
+        customerName:
+          type: string
+        customerEmail:
+          type: string
+        title:
+          type: string
+        content:
+          type: string
+        status:
+          type: string
+          enum: [pending, in_progress, resolved]
+        aiAnswer:
+          type: string
+          nullable: true
+        slackReferences:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - customerName
+        - title
+        - content
+        - status
+        - createdAt
+        - updatedAt
+
+    CreateInquiryBody:
+      type: object
+      properties:
+        customerName:
+          type: string
+        customerEmail:
+          type: string
+        title:
+          type: string
+        content:
+          type: string
+      required:
+        - customerName
+        - title
+        - content
+
+    UpdateInquiryBody:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [pending, in_progress, resolved]
+        aiAnswer:
+          type: string
+        slackReferences:
+          type: string
+
+    InquiryListResponse:
+      type: object
+      properties:
+        inquiries:
+          type: array
+          items:
+            $ref: "#/components/schemas/Inquiry"
+        total:
+          type: integer
+        page:
+          type: integer
+        limit:
+          type: integer
+      required:
+        - inquiries
+        - total
+        - page
+        - limit
+
+    SlackSearchBody:
+      type: object
+      properties:
+        query:
+          type: string
+        channelId:
+          type: string
+        limit:
+          type: integer
+      required:
+        - query
+
+    SlackMessage:
+      type: object
+      properties:
+        ts:
+          type: string
+        text:
+          type: string
+        user:
+          type: string
+        channelId:
+          type: string
+        channelName:
+          type: string
+        permalink:
+          type: string
+      required:
+        - ts
+        - text
+        - user
+        - channelId
+
+    SlackSearchResponse:
+      type: object
+      properties:
+        messages:
+          type: array
+          items:
+            $ref: "#/components/schemas/SlackMessage"
+        query:
+          type: string
+      required:
+        - messages
+        - query
+
+    SlackChannel:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        isMember:
+          type: boolean
+      required:
+        - id
+        - name
+        - isMember
+
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+      required:
+        - error

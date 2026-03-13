@@ -5,18 +5,32 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import type {
+  MutationFunction,
   QueryFunction,
   QueryKey,
+  UseMutationOptions,
+  UseMutationResult,
   UseQueryOptions,
   UseQueryResult,
 } from "@tanstack/react-query";
 
-import type { HealthStatus } from "./api.schemas";
+import type {
+  CreateInquiryBody,
+  ErrorResponse,
+  HealthStatus,
+  Inquiry,
+  InquiryListResponse,
+  ListInquiriesParams,
+  SlackChannel,
+  SlackSearchBody,
+  SlackSearchResponse,
+  UpdateInquiryBody,
+} from "./api.schemas";
 
 import { customFetch } from "../custom-fetch";
-import type { ErrorType } from "../custom-fetch";
+import type { ErrorType, BodyType } from "../custom-fetch";
 
 type AwaitedInput<T> = PromiseLike<T> | T;
 
@@ -92,6 +106,605 @@ export function useHealthCheck<
   request?: SecondParameter<typeof customFetch>;
 }): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
   const queryOptions = getHealthCheckQueryOptions(options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+/**
+ * @summary CS 문의 목록 조회
+ */
+export const getListInquiriesUrl = (params?: ListInquiriesParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/cs/inquiries?${stringifiedParams}`
+    : `/api/cs/inquiries`;
+};
+
+export const listInquiries = async (
+  params?: ListInquiriesParams,
+  options?: RequestInit,
+): Promise<InquiryListResponse> => {
+  return customFetch<InquiryListResponse>(getListInquiriesUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getListInquiriesQueryKey = (params?: ListInquiriesParams) => {
+  return [`/api/cs/inquiries`, ...(params ? [params] : [])] as const;
+};
+
+export const getListInquiriesQueryOptions = <
+  TData = Awaited<ReturnType<typeof listInquiries>>,
+  TError = ErrorType<unknown>,
+>(
+  params?: ListInquiriesParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof listInquiries>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getListInquiriesQueryKey(params);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof listInquiries>>> = ({
+    signal,
+  }) => listInquiries(params, { signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof listInquiries>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type ListInquiriesQueryResult = NonNullable<
+  Awaited<ReturnType<typeof listInquiries>>
+>;
+export type ListInquiriesQueryError = ErrorType<unknown>;
+
+/**
+ * @summary CS 문의 목록 조회
+ */
+
+export function useListInquiries<
+  TData = Awaited<ReturnType<typeof listInquiries>>,
+  TError = ErrorType<unknown>,
+>(
+  params?: ListInquiriesParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof listInquiries>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getListInquiriesQueryOptions(params, options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+/**
+ * @summary 새 CS 문의 등록
+ */
+export const getCreateInquiryUrl = () => {
+  return `/api/cs/inquiries`;
+};
+
+export const createInquiry = async (
+  createInquiryBody: CreateInquiryBody,
+  options?: RequestInit,
+): Promise<Inquiry> => {
+  return customFetch<Inquiry>(getCreateInquiryUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(createInquiryBody),
+  });
+};
+
+export const getCreateInquiryMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof createInquiry>>,
+    TError,
+    { data: BodyType<CreateInquiryBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof createInquiry>>,
+  TError,
+  { data: BodyType<CreateInquiryBody> },
+  TContext
+> => {
+  const mutationKey = ["createInquiry"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof createInquiry>>,
+    { data: BodyType<CreateInquiryBody> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return createInquiry(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type CreateInquiryMutationResult = NonNullable<
+  Awaited<ReturnType<typeof createInquiry>>
+>;
+export type CreateInquiryMutationBody = BodyType<CreateInquiryBody>;
+export type CreateInquiryMutationError = ErrorType<unknown>;
+
+/**
+ * @summary 새 CS 문의 등록
+ */
+export const useCreateInquiry = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof createInquiry>>,
+    TError,
+    { data: BodyType<CreateInquiryBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof createInquiry>>,
+  TError,
+  { data: BodyType<CreateInquiryBody> },
+  TContext
+> => {
+  return useMutation(getCreateInquiryMutationOptions(options));
+};
+
+/**
+ * @summary CS 문의 상세 조회
+ */
+export const getGetInquiryUrl = (id: number) => {
+  return `/api/cs/inquiries/${id}`;
+};
+
+export const getInquiry = async (
+  id: number,
+  options?: RequestInit,
+): Promise<Inquiry> => {
+  return customFetch<Inquiry>(getGetInquiryUrl(id), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetInquiryQueryKey = (id: number) => {
+  return [`/api/cs/inquiries/${id}`] as const;
+};
+
+export const getGetInquiryQueryOptions = <
+  TData = Awaited<ReturnType<typeof getInquiry>>,
+  TError = ErrorType<ErrorResponse>,
+>(
+  id: number,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof getInquiry>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetInquiryQueryKey(id);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getInquiry>>> = ({
+    signal,
+  }) => getInquiry(id, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: !!id,
+    ...queryOptions,
+  } as UseQueryOptions<
+    Awaited<ReturnType<typeof getInquiry>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type GetInquiryQueryResult = NonNullable<
+  Awaited<ReturnType<typeof getInquiry>>
+>;
+export type GetInquiryQueryError = ErrorType<ErrorResponse>;
+
+/**
+ * @summary CS 문의 상세 조회
+ */
+
+export function useGetInquiry<
+  TData = Awaited<ReturnType<typeof getInquiry>>,
+  TError = ErrorType<ErrorResponse>,
+>(
+  id: number,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof getInquiry>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getGetInquiryQueryOptions(id, options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+/**
+ * @summary CS 문의 업데이트
+ */
+export const getUpdateInquiryUrl = (id: number) => {
+  return `/api/cs/inquiries/${id}`;
+};
+
+export const updateInquiry = async (
+  id: number,
+  updateInquiryBody: UpdateInquiryBody,
+  options?: RequestInit,
+): Promise<Inquiry> => {
+  return customFetch<Inquiry>(getUpdateInquiryUrl(id), {
+    ...options,
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(updateInquiryBody),
+  });
+};
+
+export const getUpdateInquiryMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof updateInquiry>>,
+    TError,
+    { id: number; data: BodyType<UpdateInquiryBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof updateInquiry>>,
+  TError,
+  { id: number; data: BodyType<UpdateInquiryBody> },
+  TContext
+> => {
+  const mutationKey = ["updateInquiry"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof updateInquiry>>,
+    { id: number; data: BodyType<UpdateInquiryBody> }
+  > = (props) => {
+    const { id, data } = props ?? {};
+
+    return updateInquiry(id, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type UpdateInquiryMutationResult = NonNullable<
+  Awaited<ReturnType<typeof updateInquiry>>
+>;
+export type UpdateInquiryMutationBody = BodyType<UpdateInquiryBody>;
+export type UpdateInquiryMutationError = ErrorType<unknown>;
+
+/**
+ * @summary CS 문의 업데이트
+ */
+export const useUpdateInquiry = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof updateInquiry>>,
+    TError,
+    { id: number; data: BodyType<UpdateInquiryBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof updateInquiry>>,
+  TError,
+  { id: number; data: BodyType<UpdateInquiryBody> },
+  TContext
+> => {
+  return useMutation(getUpdateInquiryMutationOptions(options));
+};
+
+/**
+ * @summary AI 답변 생성 (SSE 스트리밍)
+ */
+export const getGenerateAnswerUrl = (id: number) => {
+  return `/api/cs/inquiries/${id}/generate-answer`;
+};
+
+export const generateAnswer = async (
+  id: number,
+  options?: RequestInit,
+): Promise<unknown> => {
+  return customFetch<unknown>(getGenerateAnswerUrl(id), {
+    ...options,
+    method: "POST",
+  });
+};
+
+export const getGenerateAnswerMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof generateAnswer>>,
+    TError,
+    { id: number },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof generateAnswer>>,
+  TError,
+  { id: number },
+  TContext
+> => {
+  const mutationKey = ["generateAnswer"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof generateAnswer>>,
+    { id: number }
+  > = (props) => {
+    const { id } = props ?? {};
+
+    return generateAnswer(id, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type GenerateAnswerMutationResult = NonNullable<
+  Awaited<ReturnType<typeof generateAnswer>>
+>;
+
+export type GenerateAnswerMutationError = ErrorType<unknown>;
+
+/**
+ * @summary AI 답변 생성 (SSE 스트리밍)
+ */
+export const useGenerateAnswer = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof generateAnswer>>,
+    TError,
+    { id: number },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof generateAnswer>>,
+  TError,
+  { id: number },
+  TContext
+> => {
+  return useMutation(getGenerateAnswerMutationOptions(options));
+};
+
+/**
+ * @summary Slack 메시지 검색
+ */
+export const getSearchSlackUrl = () => {
+  return `/api/slack/search`;
+};
+
+export const searchSlack = async (
+  slackSearchBody: SlackSearchBody,
+  options?: RequestInit,
+): Promise<SlackSearchResponse> => {
+  return customFetch<SlackSearchResponse>(getSearchSlackUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(slackSearchBody),
+  });
+};
+
+export const getSearchSlackMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof searchSlack>>,
+    TError,
+    { data: BodyType<SlackSearchBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof searchSlack>>,
+  TError,
+  { data: BodyType<SlackSearchBody> },
+  TContext
+> => {
+  const mutationKey = ["searchSlack"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof searchSlack>>,
+    { data: BodyType<SlackSearchBody> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return searchSlack(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type SearchSlackMutationResult = NonNullable<
+  Awaited<ReturnType<typeof searchSlack>>
+>;
+export type SearchSlackMutationBody = BodyType<SlackSearchBody>;
+export type SearchSlackMutationError = ErrorType<unknown>;
+
+/**
+ * @summary Slack 메시지 검색
+ */
+export const useSearchSlack = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof searchSlack>>,
+    TError,
+    { data: BodyType<SlackSearchBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof searchSlack>>,
+  TError,
+  { data: BodyType<SlackSearchBody> },
+  TContext
+> => {
+  return useMutation(getSearchSlackMutationOptions(options));
+};
+
+/**
+ * @summary 접근 가능한 Slack 채널 목록
+ */
+export const getListSlackChannelsUrl = () => {
+  return `/api/slack/channels`;
+};
+
+export const listSlackChannels = async (
+  options?: RequestInit,
+): Promise<SlackChannel[]> => {
+  return customFetch<SlackChannel[]>(getListSlackChannelsUrl(), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getListSlackChannelsQueryKey = () => {
+  return [`/api/slack/channels`] as const;
+};
+
+export const getListSlackChannelsQueryOptions = <
+  TData = Awaited<ReturnType<typeof listSlackChannels>>,
+  TError = ErrorType<unknown>,
+>(options?: {
+  query?: UseQueryOptions<
+    Awaited<ReturnType<typeof listSlackChannels>>,
+    TError,
+    TData
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getListSlackChannelsQueryKey();
+
+  const queryFn: QueryFunction<
+    Awaited<ReturnType<typeof listSlackChannels>>
+  > = ({ signal }) => listSlackChannels({ signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof listSlackChannels>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type ListSlackChannelsQueryResult = NonNullable<
+  Awaited<ReturnType<typeof listSlackChannels>>
+>;
+export type ListSlackChannelsQueryError = ErrorType<unknown>;
+
+/**
+ * @summary 접근 가능한 Slack 채널 목록
+ */
+
+export function useListSlackChannels<
+  TData = Awaited<ReturnType<typeof listSlackChannels>>,
+  TError = ErrorType<unknown>,
+>(options?: {
+  query?: UseQueryOptions<
+    Awaited<ReturnType<typeof listSlackChannels>>,
+    TError,
+    TData
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getListSlackChannelsQueryOptions(options);
 
   const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
     queryKey: QueryKey;

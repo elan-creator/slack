@@ -8,3 +8,89 @@
 export interface HealthStatus {
   status: string;
 }
+
+export type InquiryStatus = (typeof InquiryStatus)[keyof typeof InquiryStatus];
+
+export const InquiryStatus = {
+  pending: "pending",
+  in_progress: "in_progress",
+  resolved: "resolved",
+} as const;
+
+export interface Inquiry {
+  id: number;
+  customerName: string;
+  customerEmail?: string;
+  title: string;
+  content: string;
+  status: InquiryStatus;
+  aiAnswer?: string | null;
+  slackReferences?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateInquiryBody {
+  customerName: string;
+  customerEmail?: string;
+  title: string;
+  content: string;
+}
+
+export type UpdateInquiryBodyStatus =
+  (typeof UpdateInquiryBodyStatus)[keyof typeof UpdateInquiryBodyStatus];
+
+export const UpdateInquiryBodyStatus = {
+  pending: "pending",
+  in_progress: "in_progress",
+  resolved: "resolved",
+} as const;
+
+export interface UpdateInquiryBody {
+  status?: UpdateInquiryBodyStatus;
+  aiAnswer?: string;
+  slackReferences?: string;
+}
+
+export interface InquiryListResponse {
+  inquiries: Inquiry[];
+  total: number;
+  page: number;
+  limit: number;
+}
+
+export interface SlackSearchBody {
+  query: string;
+  channelId?: string;
+  limit?: number;
+}
+
+export interface SlackMessage {
+  ts: string;
+  text: string;
+  user: string;
+  channelId: string;
+  channelName?: string;
+  permalink?: string;
+}
+
+export interface SlackSearchResponse {
+  messages: SlackMessage[];
+  query: string;
+}
+
+export interface SlackChannel {
+  id: string;
+  name: string;
+  isMember: boolean;
+}
+
+export interface ErrorResponse {
+  error: string;
+}
+
+export type ListInquiriesParams = {
+  page?: number;
+  limit?: number;
+  status?: string;
+};

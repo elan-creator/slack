@@ -1,0 +1,16 @@
+packages:
+  "framer-motion": "Smooth layout transitions and modal animations"
+  "@hookform/resolvers": "Zod schema validation for react-hook-form"
+  "react-hook-form": "Form state management"
+  "date-fns": "Human-readable date formatting"
+  "clsx": "Conditional class merging utility"
+  "tailwind-merge": "Tailwind CSS class merging without conflicts"
+
+images:
+  - path: "artifacts/cs-helper/public/images/dashboard-banner.png"
+    description: "Subtle abstract geometric gradient background in soft light blue and white, very clean, professional, corporate look"
+    aspect_ratio: "16:9"
+
+notes:
+  - The API endpoints are automatically available via @workspace/api-client-react
+  - SSE streaming for AI answers is manually handled via fetch because Orval doesn't support EventSource mutations

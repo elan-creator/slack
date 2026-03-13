@@ -14,3 +14,130 @@ import * as zod from "zod";
 export const HealthCheckResponse = zod.object({
   status: zod.string(),
 });
+
+/**
+ * @summary CS 문의 목록 조회
+ */
+export const ListInquiriesQueryParams = zod.object({
+  page: zod.coerce.number().optional(),
+  limit: zod.coerce.number().optional(),
+  status: zod.coerce.string().optional(),
+});
+
+export const ListInquiriesResponse = zod.object({
+  inquiries: zod.array(
+    zod.object({
+      id: zod.number(),
+      customerName: zod.string(),
+      customerEmail: zod.string().optional(),
+      title: zod.string(),
+      content: zod.string(),
+      status: zod.enum(["pending", "in_progress", "resolved"]),
+      aiAnswer: zod.string().nullish(),
+      slackReferences: zod.string().nullish(),
+      createdAt: zod.date(),
+      updatedAt: zod.date(),
+    }),
+  ),
+  total: zod.number(),
+  page: zod.number(),
+  limit: zod.number(),
+});
+
+/**
+ * @summary 새 CS 문의 등록
+ */
+export const CreateInquiryBody = zod.object({
+  customerName: zod.string(),
+  customerEmail: zod.string().optional(),
+  title: zod.string(),
+  content: zod.string(),
+});
+
+/**
+ * @summary CS 문의 상세 조회
+ */
+export const GetInquiryParams = zod.object({
+  id: zod.coerce.number(),
+});
+
+export const GetInquiryResponse = zod.object({
+  id: zod.number(),
+  customerName: zod.string(),
+  customerEmail: zod.string().optional(),
+  title: zod.string(),
+  content: zod.string(),
+  status: zod.enum(["pending", "in_progress", "resolved"]),
+  aiAnswer: zod.string().nullish(),
+  slackReferences: zod.string().nullish(),
+  createdAt: zod.date(),
+  updatedAt: zod.date(),
+});
+
+/**
+ * @summary CS 문의 업데이트
+ */
+export const UpdateInquiryParams = zod.object({
+  id: zod.coerce.number(),
+});
+
+export const UpdateInquiryBody = zod.object({
+  status: zod.enum(["pending", "in_progress", "resolved"]).optional(),
+  aiAnswer: zod.string().optional(),
+  slackReferences: zod.string().optional(),
+});
+
+export const UpdateInquiryResponse = zod.object({
+  id: zod.number(),
+  customerName: zod.string(),
+  customerEmail: zod.string().optional(),
+  title: zod.string(),
+  content: zod.string(),
+  status: zod.enum(["pending", "in_progress", "resolved"]),
+  aiAnswer: zod.string().nullish(),
+  slackReferences: zod.string().nullish(),
+  createdAt: zod.date(),
+  updatedAt: zod.date(),
+});
+
+/**
+ * @summary AI 답변 생성 (SSE 스트리밍)
+ */
+export const GenerateAnswerParams = zod.object({
+  id: zod.coerce.number(),
+});
+
+/**
+ * @summary Slack 메시지 검색
+ */
+export const SearchSlackBody = zod.object({
+  query: zod.string(),
+  channelId: zod.string().optional(),
+  limit: zod.number().optional(),
+});
+
+export const SearchSlackResponse = zod.object({
+  messages: zod.array(
+    zod.object({
+      ts: zod.string(),
+      text: zod.string(),
+      user: zod.string(),
+      channelId: zod.string(),
+      channelName: zod.string().optional(),
+      permalink: zod.string().optional(),
+    }),
+  ),
+  query: zod.string(),
+});
+
+/**
+ * @summary 접근 가능한 Slack 채널 목록
+ */
+export const ListSlackChannelsResponseItem = zod.object({
+  id: zod.string(),
+  name: zod.string(),
+  isMember: zod.boolean(),
+});
+export const ListSlackChannelsResponse = zod.array(
+  ListSlackChannelsResponseItem,
+);
