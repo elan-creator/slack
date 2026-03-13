@@ -11,6 +11,8 @@ export const inquiriesTable = pgTable("inquiries", {
   status: text("status").notNull().default("pending"),
   aiAnswer: text("ai_answer"),
   slackReferences: text("slack_references"),
+  problemAnalysis: text("problem_analysis"),
+  analysisRefs: text("analysis_refs"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });

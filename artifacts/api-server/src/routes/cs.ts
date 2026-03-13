@@ -353,4 +353,200 @@ ${instruction}
   }
 });
 
+// ── helpers for analyze endpoint ─────────────────────────────────────────────
+
+interface DocReference {
+  title: string;
+  url: string;
+  keyExcerpt: string;
+}
+
+interface SlackReference {
+  ts: string;
+  text: string;
+  user: string;
+  channelId: string;
+  channelName: string;
+  permalink: string;
+}
+
+interface AnalysisResult {
+  problemAnalysis: string;
+  docReferences: DocReference[];
+  hasReferences: boolean;
+  escalationSuggestion: string;
+}
+
+async function getStructuredAnalysis(inquiry: { title: string; content: string }): Promise<AnalysisResult> {
+  const systemPrompt = `당신은 모인게이지(Moingage) CS 전문가 어시스턴트입니다.
+모인게이지는 대한민국 부동산/모기지 관련 핀테크 플랫폼으로, 대출 신청·심사·관리 등의 서비스를 제공합니다.
+공식 개발자 문서 기본 URL: https://docs.moingage.com
+
+고객 문의를 분석하여 다음 JSON 형식으로만 응답하세요 (JSON 외 텍스트 없이):
+{
+  "problemAnalysis": "CSM(비개발자)도 이해할 수 있게 고객 문제를 설명. 어떤 상황인지, 왜 이런 일이 발생하는지, 어디서 어떻게 접근해야 하는지 구체적으로 250자 이상 서술.",
+  "docReferences": [
+    {
+      "title": "문서 섹션 제목",
+      "url": "https://docs.moingage.com/관련-경로",
+      "keyExcerpt": "이 문서에서 특히 확인해야 할 내용이나 포인트를 2~3문장으로 구체적으로 요약"
+    }
+  ],
+  "hasReferences": true,
+  "escalationSuggestion": "hasReferences가 false일 때 모인게이지 본사(개발팀/기술지원팀)에 Slack이나 이메일로 이렇게 문의하세요: 구체적 문의 방법, 포함해야 할 정보, 예시 메시지 형태로 안내"
+}
+
+docReferences는 문의 내용과 직접 관련된 것 1~3개만 포함. 관련 없는 문서는 넣지 마세요.
+만약 관련 공식 문서를 특정하기 어렵다면 hasReferences를 false로 설정하세요.`;
+
+  const userPrompt = `고객 문의 분석:
+제목: ${inquiry.title}
+내용: ${inquiry.content}`;
+
+  const response = await openai.chat.completions.create({
+    model: "gpt-5.2",
+    max_completion_tokens: 4096,
+    messages: [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: userPrompt },
+    ],
+    response_format: { type: "json_object" },
+  });
+
+  const raw = response.choices[0]?.message?.content || "{}";
+  try {
+    const parsed = JSON.parse(raw);
+    return {
+      problemAnalysis: parsed.problemAnalysis || "분석 결과를 가져오지 못했습니다.",
+      docReferences: Array.isArray(parsed.docReferences) ? parsed.docReferences : [],
+      hasReferences: Boolean(parsed.hasReferences),
+      escalationSuggestion: parsed.escalationSuggestion || "",
+    };
+  } catch {
+    return { problemAnalysis: raw, docReferences: [], hasReferences: false, escalationSuggestion: "" };
+  }
+}
+
+async function searchSlackWithPermalinks(inquiry: { title: string; content: string }): Promise<SlackReference[]> {
+  try {
+    const slack = await getUncachableSlackClient();
+    const keywords = inquiry.title
+      .split(/\s+/)
+      .filter((w) => w.length > 1)
+      .slice(0, 5);
+
+    const history = await slack.conversations.list({ limit: 50, types: "public_channel,private_channel" });
+    const channels = history.channels || [];
+
+    const results: SlackReference[] = [];
+
+    for (const channel of channels.slice(0, 8)) {
+      if (!channel.id) continue;
+      try {
+        const msgs = await slack.conversations.history({ channel: channel.id, limit: 200 });
+        if (!msgs.messages) continue;
+
+        const relevant = msgs.messages.filter((m) => {
+          if (!m.text || m.subtype) return false;
+          return keywords.some((kw) => m.text!.toLowerCase().includes(kw.toLowerCase()));
+        });
+
+        for (const m of relevant.slice(0, 3)) {
+          let permalink = "";
+          try {
+            const pl = await slack.chat.getPermalink({ channel: channel.id!, message_ts: m.ts! });
+            permalink = pl.permalink as string;
+          } catch {
+            // fallback: construct URL manually (requires workspace domain)
+            permalink = "";
+          }
+
+          results.push({
+            ts: m.ts || "",
+            text: m.text || "",
+            user: m.user || "unknown",
+            channelId: channel.id!,
+            channelName: channel.name || channel.id!,
+            permalink,
+          });
+        }
+      } catch (_) {}
+
+      if (results.length >= 5) break;
+    }
+
+    return results.slice(0, 5);
+  } catch (err) {
+    console.error("Slack search error:", err);
+    return [];
+  }
+}
+
+// POST /cs/inquiries/:id/analyze (SSE streaming)
+router.post("/cs/inquiries/:id/analyze", async (req, res) => {
+  const id = parseInt(req.params.id);
+
+  res.setHeader("Content-Type", "text/event-stream");
+  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("Connection", "keep-alive");
+
+  try {
+    const [inquiry] = await db.select().from(inquiriesTable).where(eq(inquiriesTable.id, id));
+    if (!inquiry) {
+      res.write(`data: ${JSON.stringify({ type: "error", message: "문의를 찾을 수 없습니다." })}\n\n`);
+      res.end();
+      return;
+    }
+
+    // Run AI analysis and Slack search in parallel
+    const [analysisResult, slackRefs] = await Promise.all([
+      getStructuredAnalysis({ title: inquiry.title, content: inquiry.content }),
+      searchSlackWithPermalinks({ title: inquiry.title, content: inquiry.content }),
+    ]);
+
+    // Stream the problem analysis text
+    const analysisText = analysisResult.problemAnalysis;
+    const CHUNK = 6;
+    for (let i = 0; i < analysisText.length; i += CHUNK) {
+      const content = analysisText.slice(i, i + CHUNK);
+      res.write(`data: ${JSON.stringify({ type: "analysis", content })}\n\n`);
+      await new Promise((resolve) => setTimeout(resolve, 18));
+    }
+
+    // Determine final refs
+    const hasRefs = slackRefs.length > 0 || analysisResult.docReferences.length > 0;
+
+    const refsPayload = {
+      type: "refs",
+      docRefs: analysisResult.docReferences,
+      slackRefs,
+      hasRefs,
+      escalation: hasRefs ? null : analysisResult.escalationSuggestion,
+    };
+    res.write(`data: ${JSON.stringify(refsPayload)}\n\n`);
+
+    // Persist to DB
+    await db
+      .update(inquiriesTable)
+      .set({
+        problemAnalysis: analysisText,
+        analysisRefs: JSON.stringify({
+          docRefs: analysisResult.docReferences,
+          slackRefs,
+          hasRefs,
+          escalation: hasRefs ? null : analysisResult.escalationSuggestion,
+        }),
+        updatedAt: new Date(),
+      })
+      .where(eq(inquiriesTable.id, id));
+
+    res.write(`data: ${JSON.stringify({ type: "done" })}\n\n`);
+    res.end();
+  } catch (error) {
+    console.error("Analyze error:", error);
+    res.write(`data: ${JSON.stringify({ type: "error", message: "분석 중 오류가 발생했습니다." })}\n\n`);
+    res.end();
+  }
+});
+
 export default router;
