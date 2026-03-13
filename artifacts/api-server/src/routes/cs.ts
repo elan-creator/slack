@@ -412,7 +412,7 @@ Moengage는 마케팅 자동화·고객 인게이지먼트 플랫폼(푸시/인�
     {
       "title": "헬프센터 문서 또는 섹션 제목",
       "url": "https://help.moengage.com/hc/en-us/... (위 섹션 URL 또는 검색 URL)",
-      "keyExcerpt": "이 문서/섹션에서 특히 확인해야 할 내용 2~3문장"
+      "keyExcerpt": "해당 헬프센터 문서의 핵심 내용을 실제 문서 서술 스타일로 2~4문장 작성. 플랫폼 동작 원리, 설정 방법, 주의사항 등 고객 문제와 직접 연관된 실질적 내용을 포함할 것. 예: 'Campaign scheduling in Moengage uses the timezone configured in Dashboard Settings. If the device timezone differs from the campaign timezone, delivery may be delayed or skipped. Ensure your campaign\\'s TTL (Time-to-Live) is set appropriately to avoid message expiry before delivery.'"
     }
   ],
   "hasReferences": true,
@@ -571,6 +571,67 @@ router.post("/cs/inquiries/:id/analyze", async (req, res) => {
   } catch (error) {
     console.error("Analyze error:", error);
     res.write(`data: ${JSON.stringify({ type: "error", message: "분석 중 오류가 발생했습니다." })}\n\n`);
+    res.end();
+  }
+});
+
+// POST /cs/inquiries/:id/analyze-chat (SSE streaming - follow-up Q&A)
+router.post("/cs/inquiries/:id/analyze-chat", async (req, res) => {
+  const id = parseInt(req.params.id);
+  const { messages, userMessage } = req.body as {
+    messages: { role: "user" | "assistant"; content: string }[];
+    userMessage: string;
+  };
+
+  res.setHeader("Content-Type", "text/event-stream");
+  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("Connection", "keep-alive");
+
+  try {
+    const [inquiry] = await db.select().from(inquiriesTable).where(eq(inquiriesTable.id, id));
+    if (!inquiry) {
+      res.write(`data: ${JSON.stringify({ type: "error", message: "문의를 찾을 수 없습니다." })}\n\n`);
+      res.end();
+      return;
+    }
+
+    const systemPrompt = `당신은 Moengage 플랫폼 전문 CS 어시스턴트입니다.
+Moengage는 마케팅 자동화·고객 인게이지먼트 플랫폼(푸시/인앱/이메일/SMS 캠페인, 사용자 분석, 자동화 워크플로우 등)입니다.
+공식 헬프센터: https://help.moengage.com/hc/en-us
+
+현재 처리 중인 고객 문의:
+제목: ${inquiry.title}
+내용: ${inquiry.content}
+${inquiry.problemAnalysis ? `\n이미 수행된 초기 분석:\n${inquiry.problemAnalysis}` : ""}
+
+CSM(고객 성공 매니저)의 추가 질문에 Moengage 헬프센터 지식 기반으로 답변하세요.
+- 구체적인 Moengage 기능·설정·동작 원리를 기반으로 답변
+- 관련 헬프센터 링크나 확인 방법을 필요시 포함
+- 한국어로 자연스럽게 답변 (글자 수 제한 없음)
+- CSM이 고객에게 바로 활용할 수 있는 실용적인 정보 제공`;
+
+    const stream = await openai.chat.completions.create({
+      model: "gpt-5.2",
+      stream: true,
+      messages: [
+        { role: "system", content: systemPrompt },
+        ...(messages || []).map((m) => ({ role: m.role, content: m.content })),
+        { role: "user", content: userMessage },
+      ],
+    });
+
+    for await (const chunk of stream) {
+      const content = chunk.choices[0]?.delta?.content || "";
+      if (content) {
+        res.write(`data: ${JSON.stringify({ type: "chat", content })}\n\n`);
+      }
+    }
+
+    res.write(`data: ${JSON.stringify({ type: "done" })}\n\n`);
+    res.end();
+  } catch (error) {
+    console.error("Analyze chat error:", error);
+    res.write(`data: ${JSON.stringify({ type: "error", message: "답변 생성 중 오류가 발생했습니다." })}\n\n`);
     res.end();
   }
 });

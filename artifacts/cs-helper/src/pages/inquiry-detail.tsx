@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import { useParams, Link } from "wouter";
 import {
   useGetInquiry,
@@ -40,6 +40,8 @@ import {
   Link2,
   Paperclip,
   ZoomIn,
+  SendHorizontal,
+  Quote,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 
@@ -71,6 +73,12 @@ interface AnalysisRefs {
   escalation: string | null;
 }
 
+interface ChatMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+}
+
 export default function InquiryDetail() {
   const { id } = useParams<{ id: string }>();
   const numericId = Number(id);
@@ -83,6 +91,13 @@ export default function InquiryDetail() {
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [streamedAnalysis, setStreamedAnalysis] = useState("");
   const [liveRefs, setLiveRefs] = useState<AnalysisRefs | null>(null);
+
+  // ── 분석 채팅 상태 ──────────────────────────────────────
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [chatInput, setChatInput] = useState("");
+  const [isChatting, setIsChatting] = useState(false);
+  const chatBottomRef = useRef<HTMLDivElement>(null);
+  const chatInputRef = useRef<HTMLTextAreaElement>(null);
 
   const savedRefs = useMemo<AnalysisRefs | null>(() => {
     if (liveRefs) return liveRefs;
@@ -117,12 +132,18 @@ export default function InquiryDetail() {
     try { return JSON.parse(inquiry.attachments) as Attachment[]; } catch { return []; }
   }, [inquiry?.attachments]);
 
+  // 채팅 새 메시지 시 스크롤
+  useEffect(() => {
+    chatBottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [chatMessages, isChatting]);
+
   // ── 문제 분석 실행 ───────────────────────────────────────
   const handleAnalyze = async () => {
     if (isAnalyzing) return;
     setIsAnalyzing(true);
     setStreamedAnalysis("");
     setLiveRefs(null);
+    setChatMessages([]);
 
     try {
       const res = await fetch(`/api/cs/inquiries/${numericId}/analyze`, { method: "POST" });
@@ -158,6 +179,60 @@ export default function InquiryDetail() {
       toast.error("분석 중 오류가 발생했습니다.");
     } finally {
       setIsAnalyzing(false);
+    }
+  };
+
+  // ── 분석 채팅 전송 ──────────────────────────────────────
+  const handleChatSend = async () => {
+    const msg = chatInput.trim();
+    if (!msg || isChatting) return;
+
+    const userMsg: ChatMessage = { id: Date.now().toString(), role: "user", content: msg };
+    const assistantId = (Date.now() + 1).toString();
+    const assistantMsg: ChatMessage = { id: assistantId, role: "assistant", content: "" };
+
+    setChatMessages((prev) => [...prev, userMsg, assistantMsg]);
+    setChatInput("");
+    setIsChatting(true);
+
+    try {
+      const historyForApi = chatMessages.map((m) => ({ role: m.role, content: m.content }));
+
+      const res = await fetch(`/api/cs/inquiries/${numericId}/analyze-chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messages: historyForApi, userMessage: msg }),
+      });
+      if (!res.body) throw new Error("No body");
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const lines = decoder.decode(value, { stream: true }).split("\n");
+        for (const line of lines) {
+          if (!line.startsWith("data: ")) continue;
+          const raw = line.slice(6).trim();
+          if (!raw) continue;
+          try {
+            const data = JSON.parse(raw);
+            if (data.type === "chat") {
+              setChatMessages((prev) =>
+                prev.map((m) => m.id === assistantId ? { ...m, content: m.content + data.content } : m)
+              );
+            } else if (data.type === "error") {
+              toast.error(data.message || "오류가 발생했습니다.");
+            }
+          } catch {}
+        }
+      }
+    } catch {
+      toast.error("답변 생성 중 오류가 발생했습니다.");
+      setChatMessages((prev) => prev.filter((m) => m.id !== assistantId));
+    } finally {
+      setIsChatting(false);
+      chatInputRef.current?.focus();
     }
   };
 
@@ -418,7 +493,7 @@ export default function InquiryDetail() {
           {(hasAnalysis || isAnalyzing) && (
             <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="divide-y divide-border/50">
 
-              {/* 문제 해석 */}
+              {/* ① 문제 해석 */}
               <CardContent className="pt-5 pb-5">
                 <div className="flex items-center gap-2 mb-3">
                   <div className="w-6 h-6 rounded-full bg-sky-100 flex items-center justify-center shrink-0">
@@ -432,9 +507,88 @@ export default function InquiryDetail() {
                     <span className="inline-block w-2 h-4 ml-1 bg-sky-500 animate-pulse rounded-sm" />
                   )}
                 </div>
+
+                {/* ── 채팅 영역 ── */}
+                {displayAnalysis && !isAnalyzing && (
+                  <div className="mt-4">
+                    <div className="flex items-center gap-2 mb-3">
+                      <MessageSquare className="w-3.5 h-3.5 text-sky-500" />
+                      <span className="text-xs font-semibold text-sky-700">추가 질문하기</span>
+                      <span className="text-xs text-slate-400">— 분석 내용에 대해 더 궁금한 점을 물어보세요</span>
+                    </div>
+
+                    {/* 채팅 메시지 목록 */}
+                    {chatMessages.length > 0 && (
+                      <div className="mb-3 space-y-3 max-h-[420px] overflow-y-auto pr-1">
+                        {chatMessages.map((msg) => (
+                          <motion.div
+                            key={msg.id}
+                            initial={{ opacity: 0, y: 6 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            className={`flex gap-2.5 ${msg.role === "user" ? "justify-end" : "justify-start"}`}
+                          >
+                            {msg.role === "assistant" && (
+                              <div className="w-7 h-7 rounded-full bg-sky-100 border border-sky-200 flex items-center justify-center shrink-0 mt-0.5">
+                                <Bot className="w-4 h-4 text-sky-600" />
+                              </div>
+                            )}
+                            <div
+                              className={`max-w-[82%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap ${
+                                msg.role === "user"
+                                  ? "bg-sky-600 text-white rounded-br-sm"
+                                  : "bg-white border border-sky-100 text-slate-700 rounded-bl-sm shadow-sm"
+                              }`}
+                            >
+                              {msg.content}
+                              {isChatting && msg.role === "assistant" && msg.content === "" && (
+                                <span className="flex gap-1 py-1">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-bounce" style={{ animationDelay: "0ms" }} />
+                                  <span className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-bounce" style={{ animationDelay: "150ms" }} />
+                                  <span className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-bounce" style={{ animationDelay: "300ms" }} />
+                                </span>
+                              )}
+                              {isChatting && msg.role === "assistant" && msg.content !== "" && (
+                                <span className="inline-block w-1.5 h-3.5 ml-0.5 bg-sky-500 animate-pulse rounded-sm align-middle" />
+                              )}
+                            </div>
+                            {msg.role === "user" && (
+                              <div className="w-7 h-7 rounded-full bg-slate-200 flex items-center justify-center shrink-0 mt-0.5">
+                                <User className="w-4 h-4 text-slate-500" />
+                              </div>
+                            )}
+                          </motion.div>
+                        ))}
+                        <div ref={chatBottomRef} />
+                      </div>
+                    )}
+
+                    {/* 채팅 입력창 */}
+                    <div className="flex gap-2 items-end">
+                      <textarea
+                        ref={chatInputRef}
+                        value={chatInput}
+                        onChange={(e) => setChatInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) handleChatSend();
+                        }}
+                        placeholder="추가로 궁금한 점을 입력하세요... (Ctrl+Enter로 전송)"
+                        rows={2}
+                        disabled={isChatting}
+                        className="flex-1 px-4 py-3 rounded-xl border border-sky-200 bg-white text-sm placeholder:text-slate-400 outline-none focus:ring-4 focus:ring-sky-100 focus:border-sky-400 resize-none transition-all disabled:opacity-50"
+                      />
+                      <Button
+                        onClick={handleChatSend}
+                        disabled={!chatInput.trim() || isChatting}
+                        className="shrink-0 bg-sky-600 hover:bg-sky-700 h-auto px-3.5 py-3 rounded-xl"
+                      >
+                        <SendHorizontal className="w-4 h-4" />
+                      </Button>
+                    </div>
+                  </div>
+                )}
               </CardContent>
 
-              {/* 공식 문서 참조 */}
+              {/* ② 공식 문서 참조 */}
               {refs && (
                 <>
                   {refs.docRefs.length > 0 && (
@@ -446,19 +600,23 @@ export default function InquiryDetail() {
                         <h4 className="font-semibold text-sm text-slate-800">공식 문서 참조</h4>
                         <span className="text-xs bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded-full font-medium">{refs.docRefs.length}건</span>
                       </div>
-                      <div className="space-y-3">
+                      <div className="space-y-4">
                         {refs.docRefs.map((doc, i) => (
                           <motion.div
                             key={i}
                             initial={{ opacity: 0, y: 4 }}
                             animate={{ opacity: 1, y: 0 }}
                             transition={{ delay: i * 0.08 }}
-                            className="rounded-xl border border-indigo-100 bg-white hover:border-indigo-300 hover:shadow-sm transition-all"
+                            className="rounded-xl border border-indigo-100 bg-white hover:border-indigo-300 hover:shadow-sm transition-all overflow-hidden"
                           >
-                            <div className="flex items-start justify-between gap-3 px-4 pt-4 pb-1">
+                            {/* 문서 헤더 */}
+                            <div className="flex items-start justify-between gap-3 px-4 pt-4 pb-3 border-b border-indigo-50">
                               <div className="flex items-start gap-2 min-w-0">
                                 <BookOpen className="w-4 h-4 text-indigo-500 shrink-0 mt-0.5" />
-                                <span className="font-semibold text-sm text-indigo-900 truncate">{doc.title}</span>
+                                <div className="min-w-0">
+                                  <span className="font-semibold text-sm text-indigo-900 block">{doc.title}</span>
+                                  <p className="text-xs text-slate-400 font-mono truncate mt-0.5">{doc.url}</p>
+                                </div>
                               </div>
                               <a
                                 href={doc.url}
@@ -469,19 +627,26 @@ export default function InquiryDetail() {
                                 <Link2 className="w-3 h-3" />문서 열기
                               </a>
                             </div>
-                            <div className="px-4 pb-4 pt-2">
-                              <p className="text-xs text-slate-500 mb-2 font-mono truncate">{doc.url}</p>
-                              <div className="text-sm text-slate-700 bg-indigo-50/50 rounded-lg p-3 border-l-2 border-indigo-300 leading-relaxed">
-                                {doc.keyExcerpt}
+
+                            {/* 참조 문단 */}
+                            {doc.keyExcerpt && (
+                              <div className="px-4 py-3 bg-indigo-50/40">
+                                <div className="flex items-center gap-1.5 mb-2">
+                                  <Quote className="w-3.5 h-3.5 text-indigo-400" />
+                                  <span className="text-xs font-semibold text-indigo-600">참조 문단</span>
+                                </div>
+                                <blockquote className="text-sm text-slate-700 leading-relaxed pl-3 border-l-[3px] border-indigo-300 italic">
+                                  {doc.keyExcerpt}
+                                </blockquote>
                               </div>
-                            </div>
+                            )}
                           </motion.div>
                         ))}
                       </div>
                     </CardContent>
                   )}
 
-                  {/* Slack 참조 */}
+                  {/* ③ Slack 참조 */}
                   {refs.slackRefs.length > 0 && (
                     <CardContent className="pt-5 pb-5">
                       <div className="flex items-center gap-2 mb-3">
