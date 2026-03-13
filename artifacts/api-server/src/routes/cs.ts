@@ -247,4 +247,110 @@ router.post("/cs/inquiries/:id/generate-answer", async (req, res) => {
   }
 });
 
+// POST /cs/inquiries/:id/save-answer
+router.post("/cs/inquiries/:id/save-answer", async (req, res) => {
+  try {
+    const id = parseInt(req.params.id);
+    const { aiAnswer } = req.body;
+
+    if (typeof aiAnswer !== "string") {
+      return res.status(400).json({ error: "aiAnswer 필드가 필요합니다." });
+    }
+
+    const [updated] = await db
+      .update(inquiriesTable)
+      .set({ aiAnswer, updatedAt: new Date() })
+      .where(eq(inquiriesTable.id, id))
+      .returning();
+
+    if (!updated) {
+      return res.status(404).json({ error: "문의를 찾을 수 없습니다." });
+    }
+
+    res.json(updated);
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: "서버 오류가 발생했습니다." });
+  }
+});
+
+// POST /cs/inquiries/:id/refine-answer (SSE streaming)
+router.post("/cs/inquiries/:id/refine-answer", async (req, res) => {
+  const id = parseInt(req.params.id);
+
+  res.setHeader("Content-Type", "text/event-stream");
+  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("Connection", "keep-alive");
+
+  try {
+    const { instruction, currentAnswer } = req.body;
+
+    if (!instruction || !currentAnswer) {
+      res.write(`data: ${JSON.stringify({ error: "instruction과 currentAnswer가 필요합니다." })}\n\n`);
+      res.end();
+      return;
+    }
+
+    const [inquiry] = await db
+      .select()
+      .from(inquiriesTable)
+      .where(eq(inquiriesTable.id, id));
+
+    if (!inquiry) {
+      res.write(`data: ${JSON.stringify({ error: "문의를 찾을 수 없습니다." })}\n\n`);
+      res.end();
+      return;
+    }
+
+    const systemPrompt = `당신은 모인게이지(Moingaja)의 CS 전문가입니다. 기존 답변 초안을 사용자의 지시에 따라 수정해주세요.
+수정 시 원래 답변의 핵심 내용은 유지하되, 지시에 따라 개선하거나 변경해주세요.
+수정된 답변만 출력하고, 설명이나 부가 설명은 포함하지 마세요.`;
+
+    const userPrompt = `[원본 고객 문의]
+제목: ${inquiry.title}
+내용: ${inquiry.content}
+
+[현재 답변 초안]
+${currentAnswer}
+
+[수정 지시]
+${instruction}
+
+위 지시에 따라 답변을 수정해주세요.`;
+
+    let fullResponse = "";
+
+    const stream = await openai.chat.completions.create({
+      model: "gpt-5.2",
+      max_completion_tokens: 8192,
+      messages: [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: userPrompt },
+      ],
+      stream: true,
+    });
+
+    for await (const chunk of stream) {
+      const content = chunk.choices[0]?.delta?.content;
+      if (content) {
+        fullResponse += content;
+        res.write(`data: ${JSON.stringify({ content })}\n\n`);
+      }
+    }
+
+    // Save the refined answer to DB
+    await db
+      .update(inquiriesTable)
+      .set({ aiAnswer: fullResponse, updatedAt: new Date() })
+      .where(eq(inquiriesTable.id, id));
+
+    res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
+    res.end();
+  } catch (error) {
+    console.error(error);
+    res.write(`data: ${JSON.stringify({ error: "답변 수정 중 오류가 발생했습니다." })}\n\n`);
+    res.end();
+  }
+});
+
 export default router;
