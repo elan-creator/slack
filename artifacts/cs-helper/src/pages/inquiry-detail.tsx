@@ -1,5 +1,7 @@
 import { useState, useMemo, useEffect, useRef } from "react";
 import { useParams, Link } from "wouter";
+import { marked } from "marked";
+import DOMPurify from "dompurify";
 import {
   useGetInquiry,
   useUpdateInquiry,
@@ -26,7 +28,6 @@ import {
   MessageSquare,
   ExternalLink,
   Bot,
-  Pencil,
   Save,
   X,
   Wand2,
@@ -42,6 +43,8 @@ import {
   ZoomIn,
   SendHorizontal,
   Quote,
+  PenLine,
+  ChevronRight,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 
@@ -79,6 +82,28 @@ interface ChatMessage {
   content: string;
 }
 
+// marked 설정: 줄바꿈을 <br>로 처리
+marked.setOptions({ breaks: true });
+
+// 마크다운을 HTML로 변환 (marked가 놓친 **bold** 패턴도 후처리)
+function parseMarkdown(content: string): string {
+  let html = marked.parse(content) as string;
+  // Post-process: marked가 )**에서 같은 패턴에서 bold를 놓치는 버그 보완
+  html = html.replace(/\*\*([^*\n<>]+)\*\*/g, "<strong>$1</strong>");
+  return DOMPurify.sanitize(html);
+}
+
+// 마크다운을 렌더링하는 컴포넌트
+function MarkdownContent({ content, className }: { content: string; className?: string }) {
+  const html = parseMarkdown(content);
+  return (
+    <div
+      className={`prose prose-sm prose-slate max-w-none prose-p:text-slate-700 prose-p:leading-relaxed prose-p:my-1.5 prose-strong:font-semibold prose-strong:text-slate-900 prose-ul:my-1 prose-li:my-0.5 prose-headings:text-slate-900 prose-a:text-primary prose-code:bg-slate-100 prose-code:rounded prose-code:px-1 prose-code:text-xs ${className ?? ""}`}
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
+  );
+}
+
 export default function InquiryDetail() {
   const { id } = useParams<{ id: string }>();
   const numericId = Number(id);
@@ -107,17 +132,17 @@ export default function InquiryDetail() {
 
   const displayAnalysis = streamedAnalysis || inquiry?.problemAnalysis || "";
 
-  // ── AI 답변 상태 ────────────────────────────────────────
+  // ── 답변 작성 상태 ────────────────────────────────────────
   const [isGenerating, setIsGenerating] = useState(false);
   const [streamedAnswer, setStreamedAnswer] = useState("");
-  const [isEditing, setIsEditing] = useState(false);
-  const [editedAnswer, setEditedAnswer] = useState("");
+  const [userDraft, setUserDraft] = useState(""); // 사용자가 직접 작성하는 답변
   const [isSaving, setIsSaving] = useState(false);
   const [refineInstruction, setRefineInstruction] = useState("");
   const [isRefining, setIsRefining] = useState(false);
   const [refinedAnswer, setRefinedAnswer] = useState("");
+  const [aiSuggestionExpanded, setAiSuggestionExpanded] = useState(true);
 
-  const displayAnswer = refinedAnswer || streamedAnswer || inquiry?.aiAnswer || "";
+  const aiAnswer = refinedAnswer || streamedAnswer || inquiry?.aiAnswer || "";
   const isStreaming = isGenerating || isRefining;
 
   // expand/collapse for escalation box
@@ -131,6 +156,13 @@ export default function InquiryDetail() {
     if (!inquiry?.attachments) return [];
     try { return JSON.parse(inquiry.attachments) as Attachment[]; } catch { return []; }
   }, [inquiry?.attachments]);
+
+  // DB에서 불러온 답변을 초기값으로 사용
+  useEffect(() => {
+    if (inquiry?.aiAnswer && !userDraft && !streamedAnswer) {
+      // 처음 로드 시 기존 저장된 답변을 draft로 세팅하지 않음 (placeholder로 보여줌)
+    }
+  }, [inquiry?.aiAnswer]);
 
   // 채팅 새 메시지 시 스크롤
   useEffect(() => {
@@ -242,7 +274,7 @@ export default function InquiryDetail() {
     setIsGenerating(true);
     setStreamedAnswer("");
     setRefinedAnswer("");
-    setIsEditing(false);
+    setAiSuggestionExpanded(true);
     try {
       const res = await fetch(`/api/cs/inquiries/${numericId}/generate-answer`, { method: "POST" });
       if (!res.body) throw new Error("No body");
@@ -259,7 +291,7 @@ export default function InquiryDetail() {
           try {
             const data = JSON.parse(raw);
             if (data.content) setStreamedAnswer((prev) => prev + data.content);
-            if (data.done) { toast.success("AI 답변이 생성되었습니다."); queryClient.invalidateQueries({ queryKey: getGetInquiryQueryKey(numericId) }); }
+            if (data.done) { toast.success("AI 답변 초안이 생성되었습니다."); queryClient.invalidateQueries({ queryKey: getGetInquiryQueryKey(numericId) }); }
             if (data.error) toast.error(data.error);
           } catch {}
         }
@@ -268,35 +300,33 @@ export default function InquiryDetail() {
     finally { setIsGenerating(false); }
   };
 
-  // ── 답변 수정 ────────────────────────────────────────────
+  // ── 답변 저장 ────────────────────────────────────────────
   const handleSave = async () => {
-    if (!editedAnswer.trim()) return;
+    const textToSave = userDraft || aiAnswer;
+    if (!textToSave.trim()) return;
     setIsSaving(true);
     try {
       const res = await fetch(`/api/cs/inquiries/${numericId}/save-answer`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ aiAnswer: editedAnswer }),
+        body: JSON.stringify({ aiAnswer: textToSave }),
       });
       if (!res.ok) throw new Error();
       toast.success("답변이 저장되었습니다.");
-      setIsEditing(false);
-      setStreamedAnswer(editedAnswer);
       queryClient.invalidateQueries({ queryKey: getGetInquiryQueryKey(numericId) });
     } catch { toast.error("저장 중 오류가 발생했습니다."); }
     finally { setIsSaving(false); }
   };
 
   const handleRefine = async () => {
-    if (isRefining || !refineInstruction.trim() || !displayAnswer) return;
+    if (isRefining || !refineInstruction.trim() || !aiAnswer) return;
     setIsRefining(true);
     setRefinedAnswer("");
-    setIsEditing(false);
     try {
       const res = await fetch(`/api/cs/inquiries/${numericId}/refine-answer`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ instruction: refineInstruction, currentAnswer: displayAnswer }),
+        body: JSON.stringify({ instruction: refineInstruction, currentAnswer: aiAnswer }),
       });
       if (!res.body) throw new Error();
       const reader = res.body.getReader();
@@ -501,9 +531,13 @@ export default function InquiryDetail() {
                   </div>
                   <h4 className="font-semibold text-sm text-slate-800">문제 해석 (CSM용)</h4>
                 </div>
-                <div className="bg-sky-50/60 rounded-xl border border-sky-100 p-4 text-sm text-slate-700 leading-relaxed whitespace-pre-wrap min-h-[60px]">
-                  {displayAnalysis}
-                  {isAnalyzing && !refs && (
+                <div className="bg-sky-50/60 rounded-xl border border-sky-100 p-4 min-h-[60px]">
+                  {displayAnalysis ? (
+                    <MarkdownContent content={displayAnalysis} />
+                  ) : (
+                    isAnalyzing && <span className="inline-block w-2 h-4 bg-sky-500 animate-pulse rounded-sm" />
+                  )}
+                  {isAnalyzing && displayAnalysis && (
                     <span className="inline-block w-2 h-4 ml-1 bg-sky-500 animate-pulse rounded-sm" />
                   )}
                 </div>
@@ -533,13 +567,17 @@ export default function InquiryDetail() {
                               </div>
                             )}
                             <div
-                              className={`max-w-[82%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap ${
+                              className={`max-w-[82%] rounded-2xl px-4 py-2.5 ${
                                 msg.role === "user"
-                                  ? "bg-sky-600 text-white rounded-br-sm"
+                                  ? "bg-sky-600 text-white rounded-br-sm text-sm leading-relaxed"
                                   : "bg-white border border-sky-100 text-slate-700 rounded-bl-sm shadow-sm"
                               }`}
                             >
-                              {msg.content}
+                              {msg.role === "user" ? (
+                                <span className="whitespace-pre-wrap">{msg.content}</span>
+                              ) : msg.content ? (
+                                <MarkdownContent content={msg.content} />
+                              ) : null}
                               {isChatting && msg.role === "assistant" && msg.content === "" && (
                                 <span className="flex gap-1 py-1">
                                   <span className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-bounce" style={{ animationDelay: "0ms" }} />
@@ -609,7 +647,6 @@ export default function InquiryDetail() {
                             transition={{ delay: i * 0.08 }}
                             className="rounded-xl border border-indigo-100 bg-white hover:border-indigo-300 hover:shadow-sm transition-all overflow-hidden"
                           >
-                            {/* 문서 헤더 */}
                             <div className="flex items-start justify-between gap-3 px-4 pt-4 pb-3 border-b border-indigo-50">
                               <div className="flex items-start gap-2 min-w-0">
                                 <BookOpen className="w-4 h-4 text-indigo-500 shrink-0 mt-0.5" />
@@ -627,8 +664,6 @@ export default function InquiryDetail() {
                                 <Link2 className="w-3 h-3" />문서 열기
                               </a>
                             </div>
-
-                            {/* 참조 문단 */}
                             {doc.keyExcerpt && (
                               <div className="px-4 py-3 bg-indigo-50/40">
                                 <div className="flex items-center gap-1.5 mb-2">
@@ -749,91 +784,164 @@ export default function InquiryDetail() {
       </Card>
 
       {/* ══════════════════════════════════════════════════════════
-          AI 답변 초안 (SECONDARY)
+          답변 작성
       ══════════════════════════════════════════════════════════ */}
       <Card className="relative overflow-hidden border-primary/20 shadow-md shadow-primary/5">
         <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-primary to-indigo-500" />
         <CardHeader className="bg-slate-50/50">
           <div className="flex items-center justify-between flex-wrap gap-2">
             <h3 className="text-lg font-semibold flex items-center gap-2">
-              <Bot className="w-5 h-5 text-primary" />
-              AI 답변 초안
+              <PenLine className="w-5 h-5 text-primary" />
+              답변 작성
             </h3>
             <div className="flex items-center gap-2">
-              {displayAnswer && !isStreaming && !isEditing && (
-                <>
-                  <Button size="sm" variant="ghost" onClick={() => handleCopy(displayAnswer)} className="text-slate-500 h-9 px-3">
-                    <Copy className="w-4 h-4 mr-1.5" />복사
-                  </Button>
-                  <Button size="sm" variant="outline" onClick={() => { setEditedAnswer(displayAnswer); setIsEditing(true); setRefinedAnswer(""); }} className="h-9 px-3">
-                    <Pencil className="w-4 h-4 mr-1.5" />직접 수정
-                  </Button>
-                  <Button size="sm" variant="outline" onClick={handleGenerate} className="text-slate-500 h-9 px-3">
-                    <RotateCcw className="w-4 h-4 mr-1.5" />재생성
-                  </Button>
-                </>
-              )}
-              {!displayAnswer && !isStreaming && (
-                <Button size="sm" onClick={handleGenerate} isLoading={isGenerating}>
+              {!isStreaming && (
+                <Button size="sm" onClick={handleGenerate} isLoading={isGenerating} variant={aiAnswer ? "outline" : "default"} className={aiAnswer ? "text-slate-500 h-9 px-3" : ""}>
                   <Sparkles className="w-4 h-4 mr-2" />
-                  {isGenerating ? "생성 중..." : "답변 생성하기"}
+                  {aiAnswer ? "초안 재생성" : "AI 초안 생성"}
                 </Button>
               )}
-              {isEditing && (
-                <Button size="sm" variant="ghost" onClick={() => setIsEditing(false)} className="text-slate-500">
-                  <X className="w-4 h-4 mr-1" />취소
-                </Button>
+              {isStreaming && (
+                <div className="flex items-center gap-2 text-sm text-primary font-medium">
+                  <span className="w-2 h-2 rounded-full bg-primary animate-pulse" />
+                  생성 중...
+                </div>
               )}
             </div>
           </div>
         </CardHeader>
-        <CardContent>
-          <motion.div layout className="min-h-[100px]">
-            <AnimatePresence mode="wait">
-              {isEditing ? (
-                <motion.div key="edit" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="space-y-3">
-                  <textarea
-                    value={editedAnswer}
-                    onChange={(e) => setEditedAnswer(e.target.value)}
-                    className="w-full min-h-[200px] px-4 py-3 rounded-xl border border-primary/40 bg-white text-sm text-slate-800 leading-relaxed outline-none focus:ring-4 focus:ring-primary/10 resize-y font-inherit"
-                    placeholder="답변을 직접 수정하세요..."
-                  />
-                  <div className="flex justify-end gap-2">
-                    <Button size="sm" variant="ghost" onClick={() => setIsEditing(false)} className="text-slate-500">취소</Button>
-                    <Button size="sm" onClick={handleSave} isLoading={isSaving}>
-                      <Save className="w-4 h-4 mr-1.5" />저장
-                    </Button>
+
+        <CardContent className="space-y-4">
+          {/* AI 제안 초안 */}
+          <AnimatePresence>
+            {(aiAnswer || isStreaming) && (
+              <motion.div
+                initial={{ opacity: 0, y: -4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0 }}
+                className="rounded-xl border border-primary/15 bg-primary/[0.03] overflow-hidden"
+              >
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setAiSuggestionExpanded((v) => !v)}
+                  onKeyDown={(e) => e.key === "Enter" && setAiSuggestionExpanded((v) => !v)}
+                  className="w-full flex items-center justify-between px-4 py-3 hover:bg-primary/5 transition-colors cursor-pointer select-none"
+                >
+                  <div className="flex items-center gap-2">
+                    <Bot className="w-4 h-4 text-primary" />
+                    <span className="text-sm font-semibold text-primary">AI 제안 초안</span>
+                    {isStreaming && (
+                      <span className="text-xs text-primary/70 font-normal">생성 중...</span>
+                    )}
                   </div>
-                </motion.div>
-              ) : isStreaming || displayAnswer ? (
-                <motion.div key="answer" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="prose prose-sm max-w-none text-slate-800 bg-white p-5 rounded-xl border border-primary/10 leading-relaxed whitespace-pre-wrap shadow-inner shadow-slate-100 text-sm">
-                  {displayAnswer}
-                  {isStreaming && <span className="inline-block w-2 h-4 ml-1 bg-primary animate-pulse rounded-sm" />}
-                </motion.div>
-              ) : (
-                <motion.div key="empty" className="h-full flex flex-col items-center justify-center py-8 text-center">
-                  <div className="w-12 h-12 bg-primary/10 rounded-full flex items-center justify-center mb-3">
-                    <Sparkles className="w-6 h-6 text-primary" />
+                  <div className="flex items-center gap-2">
+                    {!isStreaming && aiAnswer && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={(e) => { e.stopPropagation(); handleCopy(aiAnswer); }}
+                          className="text-xs text-slate-500 hover:text-slate-700 flex items-center gap-1 px-2 py-1 rounded-md hover:bg-white/80 transition-colors"
+                        >
+                          <Copy className="w-3 h-3" />복사
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => { e.stopPropagation(); setUserDraft(aiAnswer); setAiSuggestionExpanded(false); }}
+                          className="text-xs text-primary hover:text-primary/80 flex items-center gap-1 px-2 py-1 rounded-md hover:bg-primary/10 transition-colors font-medium"
+                        >
+                          이 초안 사용하기 <ChevronRight className="w-3 h-3" />
+                        </button>
+                      </>
+                    )}
+                    {aiSuggestionExpanded ? <ChevronUp className="w-4 h-4 text-slate-400" /> : <ChevronDown className="w-4 h-4 text-slate-400" />}
                   </div>
-                  <p className="text-muted-foreground text-sm max-w-xs">
-                    문제 분석 후 "답변 생성하기"를 클릭하면 공식 문서와 Slack 히스토리를 참조한 답변 초안이 작성됩니다.
-                  </p>
-                </motion.div>
+                </div>
+                <AnimatePresence initial={false}>
+                  {aiSuggestionExpanded && (
+                    <motion.div
+                      initial={{ height: 0, opacity: 0 }}
+                      animate={{ height: "auto", opacity: 1 }}
+                      exit={{ height: 0, opacity: 0 }}
+                      transition={{ duration: 0.2 }}
+                    >
+                      <div className="px-4 pb-4 border-t border-primary/10">
+                        <div className="mt-3 bg-white rounded-lg border border-primary/10 p-4 min-h-[80px] text-sm">
+                          {isStreaming ? (
+                            <pre className="whitespace-pre-wrap font-inherit text-slate-700 leading-relaxed text-sm m-0">
+                              {streamedAnswer}
+                              <span className="inline-block w-2 h-4 ml-1 bg-primary animate-pulse rounded-sm align-middle" />
+                            </pre>
+                          ) : aiAnswer ? (
+                            <MarkdownContent content={aiAnswer} />
+                          ) : null}
+                        </div>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* 직접 작성 영역 */}
+          <div>
+            <div className="flex items-center justify-between mb-2">
+              <label className="text-xs font-semibold text-slate-500 flex items-center gap-1.5">
+                <PenLine className="w-3.5 h-3.5" />
+                최종 답변 작성
+              </label>
+              {userDraft && (
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleCopy(userDraft)}
+                    className="text-xs text-slate-400 hover:text-slate-600 flex items-center gap-1"
+                  >
+                    <Copy className="w-3 h-3" />복사
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setUserDraft("")}
+                    className="text-xs text-slate-400 hover:text-slate-600 flex items-center gap-1"
+                  >
+                    <X className="w-3 h-3" />지우기
+                  </button>
+                </div>
               )}
-            </AnimatePresence>
-          </motion.div>
+            </div>
+            <textarea
+              value={userDraft}
+              onChange={(e) => setUserDraft(e.target.value)}
+              placeholder={aiAnswer ? "위 AI 제안 초안을 참고하여 최종 답변을 작성하세요.\n'이 초안 사용하기'를 클릭하면 초안이 자동으로 입력됩니다." : "고객에게 보낼 답변을 직접 작성하거나, 'AI 초안 생성' 버튼을 눌러 초안을 만들어보세요."}
+              rows={10}
+              className="w-full px-4 py-3 rounded-xl border border-border bg-white text-sm text-slate-800 leading-relaxed outline-none focus:ring-4 focus:ring-primary/10 focus:border-primary/40 resize-y font-inherit placeholder:text-slate-300 transition-all"
+            />
+            <div className="flex items-center justify-between mt-2">
+              <p className="text-xs text-slate-400">AI 초안을 수정하거나 직접 작성할 수 있습니다.</p>
+              <Button
+                size="sm"
+                onClick={handleSave}
+                isLoading={isSaving}
+                disabled={!userDraft.trim()}
+                className="px-4"
+              >
+                <Save className="w-4 h-4 mr-1.5" />저장
+              </Button>
+            </div>
+          </div>
         </CardContent>
       </Card>
 
       {/* 프롬프트로 수정 */}
-      {displayAnswer && !isEditing && (
+      {aiAnswer && !isStreaming && (
         <Card className="border-violet-200/60 bg-gradient-to-br from-violet-50/40 to-white">
           <CardHeader className="bg-transparent">
             <h3 className="text-base font-semibold flex items-center gap-2 text-violet-800">
               <Wand2 className="w-4 h-4 text-violet-500" />
-              프롬프트로 수정
+              AI 초안 다듬기
             </h3>
-            <p className="text-xs text-slate-500 mt-0.5">AI에게 수정 지시를 입력하면 답변을 자동으로 다듬어줍니다.</p>
+            <p className="text-xs text-slate-500 mt-0.5">AI에게 수정 지시를 입력하면 초안을 자동으로 다듬어줍니다.</p>
           </CardHeader>
           <CardContent className="pt-0">
             <div className="space-y-3">
