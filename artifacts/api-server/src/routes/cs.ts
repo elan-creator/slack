@@ -378,26 +378,45 @@ interface AnalysisResult {
 }
 
 async function getStructuredAnalysis(inquiry: { title: string; content: string }): Promise<AnalysisResult> {
-  const systemPrompt = `당신은 모인게이지(Moingage) CS 전문가 어시스턴트입니다.
-모인게이지는 대한민국 부동산/모기지 관련 핀테크 플랫폼으로, 대출 신청·심사·관리 등의 서비스를 제공합니다.
-공식 개발자 문서 기본 URL: https://docs.moingage.com
+  const systemPrompt = `당신은 Moengage 플랫폼 전문 CS 어시스턴트입니다.
+Moengage는 마케팅 자동화·고객 인게이지먼트 플랫폼(푸시/인앱/이메일/SMS 캠페인, 사용자 분석, 자동화 워크플로우 등)입니다.
+공식 헬프센터: https://help.moengage.com/hc/en-us
+
+아래 헬프센터 주요 섹션을 참고하여 문의와 관련된 문서 링크를 반드시 포함하세요:
+- 푸시 알림: https://help.moengage.com/hc/en-us/sections/360014092992
+- 인앱 메시지: https://help.moengage.com/hc/en-us/sections/360013931552
+- 이메일 캠페인: https://help.moengage.com/hc/en-us/sections/360013908911
+- SMS 캠페인: https://help.moengage.com/hc/en-us/sections/360013931252
+- 캠페인 일반: https://help.moengage.com/hc/en-us/sections/360013908191
+- Flows(자동화): https://help.moengage.com/hc/en-us/sections/360013908571
+- 사용자 세그먼트: https://help.moengage.com/hc/en-us/sections/360013908411
+- SDK 설치(Android): https://help.moengage.com/hc/en-us/sections/360013907611
+- SDK 설치(iOS): https://help.moengage.com/hc/en-us/sections/360013907811
+- 데이터/이벤트 트래킹: https://help.moengage.com/hc/en-us/sections/360013908251
+- 대시보드·분석: https://help.moengage.com/hc/en-us/sections/360013908491
+- API 및 연동: https://help.moengage.com/hc/en-us/sections/360013908151
+- 계정·설정: https://help.moengage.com/hc/en-us/sections/360013907411
+- 검색(fallback): https://help.moengage.com/hc/en-us/search?utf8=✓&query=KEYWORD
 
 고객 문의를 분석하여 다음 JSON 형식으로만 응답하세요 (JSON 외 텍스트 없이):
 {
-  "problemAnalysis": "CSM(비개발자)도 이해할 수 있게 고객 문제를 설명. 어떤 상황인지, 왜 이런 일이 발생하는지, 어디서 어떻게 접근해야 하는지 구체적으로 250자 이상 서술.",
+  "problemAnalysis": "비개발자 CSM도 바로 이해할 수 있는 개조식 설명. 아래 형식을 반드시 지키세요:\\n문단 1: 현재 상황과 증상 (• 글머리, 3줄 이내)\\n빈 줄\\n문단 2: 원인 후보 및 확인 사항 (• 또는 - 글머리, 3~5줄)\\n빈 줄\\n문단 3: CSM 대응 방향 (• 글머리, 2~3줄)\\n각 문단은 제목 없이 글머리 항목만. 총 3문단 초과 금지.",
   "docReferences": [
     {
-      "title": "문서 섹션 제목",
-      "url": "https://docs.moingage.com/관련-경로",
-      "keyExcerpt": "이 문서에서 특히 확인해야 할 내용이나 포인트를 2~3문장으로 구체적으로 요약"
+      "title": "헬프센터 문서 또는 섹션 제목",
+      "url": "https://help.moengage.com/hc/en-us/... (위 섹션 URL 또는 검색 URL)",
+      "keyExcerpt": "이 문서/섹션에서 특히 확인해야 할 내용 2~3문장"
     }
   ],
   "hasReferences": true,
-  "escalationSuggestion": "hasReferences가 false일 때 모인게이지 본사(개발팀/기술지원팀)에 Slack이나 이메일로 이렇게 문의하세요: 구체적 문의 방법, 포함해야 할 정보, 예시 메시지 형태로 안내"
+  "escalationSuggestion": "본사 문의 가이드: 포함 정보 목록 + 예시 메시지"
 }
 
-docReferences는 문의 내용과 직접 관련된 것 1~3개만 포함. 관련 없는 문서는 넣지 마세요.
-만약 관련 공식 문서를 특정하기 어렵다면 hasReferences를 false로 설정하세요.`;
+docReferences 필수 규칙:
+- 문의가 Moengage 기능과 조금이라도 관련 있으면 hasReferences=true, docRefs 1~3개 필수 포함
+- 위 섹션 URL을 그대로 사용해도 됨 (articles/숫자 없어도 OK)
+- 모르는 경우 검색 URL에 관련 키워드를 영어로 넣어서 사용: https://help.moengage.com/hc/en-us/search?utf8=✓&query=push+campaign+not+delivered
+- hasReferences=false는 Moengage와 전혀 무관한 문의일 때만 사용`;
 
   const userPrompt = `고객 문의 분석:
 제목: ${inquiry.title}
